@@ -11,14 +11,15 @@
 local APP_ID  = "6b34e1b502d1eafbe304d231"
 local API_KEY = "JprSoFieAdbJNsT6YTy2"
 
-local MOD_VERSION = "0.2.0"   -- keep in sync with the release tag (v0.2.0)
+local MOD_VERSION = "0.3.0"   -- keep in sync with the release tag (v0.3.0)
 local MOD_TAG     = "[IntoTheRadius2_bhaptics] "
 local DEBUG       = true      -- true: log every hook registration and every effect. Set it to false for a release!
 
--- Test cheat: after this many minutes of playing, the game clock jumps to shortly
--- before the Tide (once per game start). This changes the savegame!
+-- Test cheat: after this many minutes outside the base, the game clock jumps to
+-- TEST_TIDE_LEAD_S before the Tide (once per game start). This changes the savegame!
 -- Set it to 0 for a release!
 local TEST_TIDE_AFTER_MIN = 5
+local TEST_TIDE_LEAD_S    = 150
 
 -- ─── Tuning ───────────────────────────────────────────────────────────────────
 
@@ -46,14 +47,14 @@ local PARASITE_BLAST   = {  500, 1.0, 0.3 }
 local EXPLOSION_FACE   = 500    -- cm, closer explosions also play on the head
 
 local TIDE_TICK_MS        = 500
+local TIDE_ALARM_S        = 120     -- real seconds before the Tide. The game's own alarm starts 2.5 hours early
 local TIDE_ALARM_SLOW_MS  = 5000    -- time between two alarm pulses when the alarm starts ...
 local TIDE_ALARM_FAST_MS  = 1000    -- ... and right before the Tide
 
 local MOVE_TICK_MS     = 50
 local JUMP_MIN_SPEED   = 100    -- cm/s upwards when leaving the ground, slower is not a jump
-local LAND_MIN_SPEED   = 250    -- cm/s downwards, slower landings are ignored (steps, small ledges)
-
-local CHAMBER_SHOT_MS  = 150    -- a round chambered this soon after a shot was chambered by the gun itself
+local LAND_MIN_SPEED   = 250    -- cm/s downwards, slower landings are ignored (steps, small ledges) ...
+local LAND_JUMP_SPEED  = 100    -- ... unless it was a jump
 
 -- Where something is on the body (cm)
 local WAIST_BELOW_HEAD = 50     -- further below the head than this: waist, otherwise chest or upper back
@@ -242,17 +243,22 @@ end
 -- ─── Player ───────────────────────────────────────────────────────────────────
 -- Only object paths are kept between frames, never the objects themselves: a
 -- stale object reference can crash the game after a level change.
+-- StaticFindObject takes about 30 ms if there is no such object, so nothing that
+-- is missing may be looked up again and again.
 
 local HANDS = { "Left", "Right" }
 local playerPath  = nil
 local playerSince = 0       -- time the current player pawn was found
 local menuOpen    = false
 local dead        = false
+local playerLost  = false   -- pawn is gone, UpdatePlayer looks for the next one
+local missing     = {}      -- names of components that the player doesn't have
 
 local function Player()
-    if playerPath == nil then return nil end
+    if playerPath == nil or playerLost then return nil end
     local player = StaticFindObject(playerPath)
     if IsValid(player) then return player end
+    playerLost = true
     return nil
 end
 
@@ -262,9 +268,11 @@ end
 
 -- One of the player's own components
 local function PlayerPart(name)
-    if playerPath == nil then return nil end
+    if missing[name] or Player() == nil then return nil end
     local part = StaticFindObject(playerPath .. "." .. name)
     if IsValid(part) then return part end
+    missing[name] = true
+    Log("The player has no component " .. name)
     return nil
 end
 
@@ -276,7 +284,7 @@ end
 
 -- True while the game sets up a level and hands the player their items
 local function IsQuiet()
-    return playerPath == nil or NowMs() - playerSince < QUIET_MS
+    return playerPath == nil or playerLost or NowMs() - playerSince < QUIET_MS
 end
 
 -- True if the actor is worn or carried by the player: follows what it is attached
@@ -352,8 +360,15 @@ end
 local function OnDropped(Context)
     local hand = HandOf(Get(Context))
     if hand == nil then return end
-    Debug("%s hand drops %s", hand, LastName(gripped[hand]))
+    local path = gripped[hand]
+    Debug("%s hand drops %s", hand, LastName(path))
     gripped[hand] = nil
+    -- The slide or bolt snaps back: feel it in the hand that holds the gun
+    if path and LastName(path):find("Shutter", 1, true) then
+        local other = OtherHand(hand)
+        local gun = HeldPath(other)
+        if gun and path:sub(1, #gun + 1) == gun .. "." then GrabEffect(other) end
+    end
 end
 
 local function OnGrippedSecondary(Context)
@@ -372,36 +387,73 @@ end
 
 -- ─── Direction helpers ────────────────────────────────────────────────────────
 
--- bHaptics angle of a location seen from the player, nil if it is too close to tell.
--- 0 = front, counter-clockwise: 90 = left, 180 = back, 270 = right
+-- Location and yaw of the player's head
+local function Head()
+    local player = Player()
+    if player == nil then return nil end
+    local camera = Prop(player, "VRReplicatedCamera")
+    local location, yaw = ComponentLocation(camera), ComponentYaw(camera)
+    if location and yaw then return location, yaw end
+    -- Same from the engine's camera
+    local controller = Prop(player, "Controller")
+    local manager = controller and Prop(controller, "PlayerCameraManager")
+    if manager == nil then return nil end
+    local ran, managerYaw = pcall(function() return manager:GetCameraRotation().Yaw end)
+    location = ToVector(Call(manager, "GetCameraLocation"))
+    if location and ran and type(managerYaw) == "number" then return location, managerYaw end
+    LogOnce("Can't read where the player's head is.")
+    return nil
+end
+
+local function AngleBetween(a, b)
+    return math.abs((a - b + 180) % 360 - 180)
+end
+
+-- Location and yaw of the player's body. It follows the head, but not when the
+-- player only glances to the side.
+local function Body()
+    local headLocation, headYaw = Head()
+    if headLocation == nil then return nil end
+    local body = Prop(Player(), "ParentRelativeAttachment")
+    local location, yaw = ComponentLocation(body), ComponentYaw(body)
+    if location == nil or yaw == nil then return headLocation, headYaw, headLocation, headYaw end
+    -- Nobody can turn the head this far, so the component isn't what we expect
+    if AngleBetween(yaw, headYaw) > 110 then yaw = headYaw end
+    return location, yaw, headLocation, headYaw
+end
+
+-- bHaptics angle: 0 = front, counter-clockwise: 90 = left, 180 = back, 270 = right
+local function AngleTo(location, origin, yaw)
+    return (yaw - math.deg(math.atan(location.Y - origin.Y, location.X - origin.X))) % 360
+end
+
+-- bHaptics angle of a location seen from the player, nil if it is too close to tell
 local function VestAngleTo(location)
-    local head = PlayerPart("VR")
-    local origin = ComponentLocation(head) or ActorLocation(Player())
-    local yaw = ComponentYaw(head)
-    if location == nil or origin == nil or yaw == nil then return nil end
+    local origin, yaw = Head()
+    if location == nil or origin == nil then return nil end
     local dx, dy = location.X - origin.X, location.Y - origin.Y
     if math.sqrt(dx * dx + dy * dy) < 20 then return nil end
-    return (yaw - math.deg(math.atan(dy, dx))) % 360
+    return AngleTo(location, origin, yaw)
 end
 
 -- Angle of something worn on the body and how far it is below the head
 local function BodyPosition(location)
-    local head = PlayerPart("VR")
-    local body = PlayerPart("Parent") or head
-    local origin, headLocation, yaw = ComponentLocation(body), ComponentLocation(head), ComponentYaw(body)
-    if location == nil or origin == nil or headLocation == nil or yaw == nil then return nil end
-    local angle = (yaw - math.deg(math.atan(location.Y - origin.Y, location.X - origin.X))) % 360
+    local origin, yaw, headLocation, headYaw = Body()
+    if location == nil or origin == nil then return nil end
+    local angle = AngleTo(location, origin, yaw)
     local below = headLocation.Z - location.Z
-    Debug("Position on the body: angle %.0f, %.0f cm below the head", angle, below)
+    if DEBUG then
+        local dx, dy = location.X - origin.X, location.Y - origin.Y
+        Debug("Position on the body: angle %.0f, %.0f cm below the head, %.0f cm from the center (from the head: angle %.0f; yaw body %.0f, head %.0f)",
+            angle, below, math.sqrt(dx * dx + dy * dy), AngleTo(location, headLocation, headYaw), yaw, headYaw)
+    end
     return angle, below
 end
 
--- Same for the backpack, which hangs in the air: "Left", "Right" or "Back". "Parent" is the
--- component that follows the head, but not when the player only glances down.
+-- Same for the backpack, which hangs in the air: "Left", "Right" or "Back"
 local function BodySide(location)
-    local body = PlayerPart("Parent") or PlayerPart("VR")
-    local origin, yaw = ComponentLocation(body), ComponentYaw(body)
-    if location == nil or origin == nil or yaw == nil then return nil end
+    local origin, yaw = Body()
+    if location == nil or origin == nil then return nil end
     local dx, dy, rad = location.X - origin.X, location.Y - origin.Y, math.rad(yaw)
     local forward = dx * math.cos(rad) + dy * math.sin(rad)
     local right   = dy * math.cos(rad) - dx * math.sin(rad)
@@ -411,8 +463,6 @@ local function BodySide(location)
 end
 
 -- ─── Guns ─────────────────────────────────────────────────────────────────────
-
-local lastShot = {}     -- gun path -> time
 
 local function RecoilOf(gun)
     local ran, class = pcall(function() return gun:GetClass():GetFullName() end)
@@ -433,26 +483,11 @@ local function OnShotFired(Context)
         Debug("Shot by %s, not in the player's hands", LastName(path))
         return
     end
-    lastShot[path] = NowMs()
     if Throttled("Shot" .. path, 30) then return end
     local intensity, duration = RecoilOf(gun)
     local suffix = twoHanded and "" or (hand == "Left" and "_L" or "_R")
     Effect("RecoilArm" .. suffix, intensity, duration)
     Effect("RecoilVest" .. suffix, intensity, duration)
-end
-
--- A round goes from the magazine into the chamber: by hand, or by the gun after a shot
-local function OnRoundChambered(Context)
-    local gun = CallObject(Get(Context), "GetOwner")
-    local path = PathOf(gun)
-    if path == nil then return end
-    local hand = HandHolding(gun)
-    if hand == nil then return end
-    ExecuteInGameThreadWithDelay(50, function()
-        if lastShot[path] and NowMs() - lastShot[path] < CHAMBER_SHOT_MS then return end
-        Debug("%s chambered by hand", LastName(path))
-        GrabEffect(hand)
-    end)
 end
 
 -- ─── Holsters, pouches and backpack ───────────────────────────────────────────
@@ -488,6 +523,7 @@ local function SlotLocation(slot, owner)
     local ran, location = pcall(function() return slot:GetAttachPointWorldTransform().Translation end)
     location = ran and ToVector(location) or nil
     if location ~= nil and (location.X ~= 0 or location.Y ~= 0 or location.Z ~= 0) then return location end
+    Debug("Slot location unknown, using its owner")
     return ActorLocation(owner)
 end
 
@@ -780,7 +816,8 @@ local tideTested = TEST_TIDE_AFTER_MIN <= 0
 local tideTries  = 0
 local lastPulse  = 0
 local tideState  = nil
-local alarmStart = nil
+local clock      = nil      -- last reading of the game clock: { real time, seconds to the Tide }
+local clockSpeed = 1        -- game seconds per real second
 
 local function TimeSubsystem()
     local time = timePath and StaticFindObject(timePath) or nil
@@ -791,13 +828,18 @@ local function TimeSubsystem()
     return IsValid(time) and time or nil
 end
 
-local function AlarmStartSeconds()
-    if alarmStart == nil then
-        local config = StaticFindObject("/Game/ITR2/Configurations/DA_GameConfig.DA_GameConfig")
-        alarmStart = IsValid(config) and Number(config, "TideAlarmStartSeconds") or 0
-        Debug("Tide alarm starts %.0f s before the Tide", alarmStart)
+-- How fast the game clock runs. Jumps (sleeping, the test cheat) don't count.
+local function MeasureClock(seconds)
+    local now = NowMs()
+    if clock ~= nil and now - clock[1] < 5000 then return end
+    if clock ~= nil then
+        local speed = (clock[2] - seconds) / ((now - clock[1]) / 1000)
+        if speed > 0.2 and speed < 100 then
+            if math.abs(speed - clockSpeed) > 0.2 * clockSpeed then Debug("TIDE clock runs at %.1f x", speed) end
+            clockSpeed = speed
+        end
     end
-    return alarmStart
+    clock = { now, seconds }
 end
 
 local function SecondsText(seconds)
@@ -834,19 +876,20 @@ local function LogTideState(seconds)
     tideState = state
 end
 
--- Winds the game clock forward to shortly before the alarm
+-- Winds the game clock forward to shortly before the Tide
 local function TestTide(time, seconds)
-    if tideTested then return end
+    if tideTested or playerPath:find("/Hub/", 1, true) then return end
     playedMs = playedMs + TIDE_TICK_MS
     if playedMs < TEST_TIDE_AFTER_MIN * 60000 then return end
-    local skip = math.floor(seconds - AlarmStartSeconds() - 30)
-    if skip <= 0 or tideTries >= 5 then
+    local skip = math.floor(seconds - TEST_TIDE_LEAD_S * clockSpeed)
+    if skip <= 5 or tideTries >= 5 then
         Log("TEST: Tide cheat finished, " .. SecondsText(seconds))
         tideTested = true
         return
     end
     tideTries = tideTries + 1
     Log("TEST: Tide cheat, clock forward by " .. skip .. " s (" .. SecondsText(seconds) .. ")")
+    clock = nil
     local ran, err = pcall(function() time:AddSeconds(skip) end)
     if not ran then
         Log("TEST: Tide cheat failed: " .. tostring(err))
@@ -860,11 +903,12 @@ local function TideTick()
     local seconds = time and Call(time, "GetSecondsTillTide")
     if DEBUG then LogTideState(seconds) end
     if type(seconds) ~= "number" or seconds <= 0 then return end
+    MeasureClock(seconds)
     TestTide(time, seconds)
 
-    local start = AlarmStartSeconds()
-    if dead or start <= 0 or seconds > start then return end
-    local left = seconds / start        -- 1 when the alarm starts, 0 when the Tide comes
+    local realSeconds = seconds / clockSpeed
+    if dead or realSeconds > TIDE_ALARM_S then return end
+    local left = realSeconds / TIDE_ALARM_S     -- 1 when the alarm starts, 0 when the Tide comes
     local interval = TIDE_ALARM_FAST_MS + (TIDE_ALARM_SLOW_MS - TIDE_ALARM_FAST_MS) * left
     -- Half a tick of tolerance, otherwise every pulse would come up to a tick late
     if NowMs() - lastPulse < interval - TIDE_TICK_MS / 2 then return end
@@ -904,7 +948,6 @@ local HOOKS = {
 
     -- Guns
     { BPS .. "Items/Firearms/BPA_RadiusFirearmBase.BPA_RadiusFirearmBase_C:OnShotFired", OnShotFired },
-    { "/Script/IntoTheRadius2.RadiusFirearmComponent:DeliverAmmoFromMagToChamber",      OnRoundChambered },
 
     -- Holsters, pouches and backpack
     { "/Script/IntoTheRadius2.AttachmentSlotComponent:EventOnChildrenAttachmentChanged", OnSlotChanged },
@@ -963,10 +1006,10 @@ local function RegisterAvailableHooks()
     local added = 0
     for _, entry in ipairs(HOOKS) do
         local path, callback = entry[1], entry[2]
-        local cls = StaticFindObject(path:match("^(.-):"))
+        local cls = not registered[path] and StaticFindObject(path:match("^(.-):")) or nil
         if IsValid(cls) then
             local addr = ObjectAddress(cls)
-            if not registered[path] and failed[path] ~= addr then
+            if failed[path] ~= addr then
                 local ran, err = pcall(RegisterHook, path, Safe(path, callback))
                 if ran then
                     registered[path] = true
@@ -1006,7 +1049,7 @@ local function MoveTick()
         if jumped and not IsQuiet() and not dead then Effect("OnJump") end
     elseif not falling and airborne then
         Debug("Landed at %.0f cm/s%s", fallSpeed, jumped and " after a jump" or "")
-        if fallSpeed > LAND_MIN_SPEED and not IsQuiet() and not dead then Effect("LandAfterJump") end
+        if fallSpeed > (jumped and LAND_JUMP_SPEED or LAND_MIN_SPEED) and not IsQuiet() and not dead then Effect("LandAfterJump") end
     end
     if falling then fallSpeed = math.max(fallSpeed, -speed) end
     airborne = falling
@@ -1066,15 +1109,18 @@ local function UpdatePlayer()
         end
     end
     if path == nil and current ~= nil then return true end      -- not possessed at the moment
-    if path == playerPath then return path ~= nil end
+    if path == playerPath then
+        if path ~= nil then playerLost = false end
+        return path ~= nil
+    end
 
     playerPath, playerSince = path, NowMs()
     menuOpen, dead = false, false
     gripped, secondary = {}, { Left = false, Right = false }
-    lastShot = {}
+    playerLost, missing = false, {}
     airborne, jumped, fallSpeed = nil, false, 0
     healthBeats, staminaBeats = 0, 0
-    timePath, tideState = nil, nil
+    timePath, tideState, clock = nil, nil, nil
     if path == nil then
         Debug("Player gone, waiting for the next one.")
         return false

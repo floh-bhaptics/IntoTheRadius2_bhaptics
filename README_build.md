@@ -21,17 +21,17 @@ Names are lower case in the portal. Intensity is 1.0 unless noted.
 | `anomalydischarge` | Electric anomaly discharges within 10 m (angle), 1.0 – 0.2 by distance |
 | `parasiteattach`, `parasiteremove` | Parasite attaches / is pulled off, by its position on the body (angle) |
 | `parasiteexplode` | Parasite explodes within 5 m (angle), 1.0 – 0.3 by distance |
-| `tidealarm` | Pulse while the alarm is on before the Tide, every 5 s and then faster up to every second, 0.5 – 1.0 |
+| `tidealarm` | Pulse in the last 2 minutes before the Tide, every 5 s and then faster up to every second, 0.5 – 1.0 |
 | `death` | Player dies |
 | `heal` | Injector, sleeping, or health goes up |
 | `drinking` | Eating, smoking |
-| `grabitemarmsleft`, `grabitemarmsright`, `grabitemvestleft`, `grabitemvestright` | Hand grabs something, or a round is chambered by hand. The arm events also play for the forearm slots |
+| `grabitemarmsleft`, `grabitemarmsright`, `grabitemvestleft`, `grabitemvestright` | Hand grabs something, or the slide of the gun is released. The arm events also play for the forearm slots |
 | `holsterinsertwaist`, `holsterremovewaist` | Anything put into / taken out of a holster, pouch or pocket on the belt, by its position (angle) |
 | `holsterinsertchest`, `holsterremovechest` | Same on the chest (angle) |
 | `holsterinsertback`, `holsterremoveback` | Same on the upper back, or backpack behind the player |
 | `holsterinsertlefthand`, `holsterinsertrighthand`, `holsterremovelefthand`, `holsterremoverighthand` | Item put into / taken out of the backpack, by the side it is on |
 | `backpackstore`, `backpackretrieve` | Backpack on / off the shoulder, or closed / opened; vest put on / taken off (front and back) |
-| `onjump`, `landafterjump` | Jump; landing faster than 250 cm/s |
+| `onjump`, `landafterjump` | Jump; landing after a jump, or faster than 250 cm/s |
 
 `impactfront`, `bullethit`, `bladehit`, `anomalydischarge`, the `parasite...` events, `holsterinsertwaist` and `holsterremovewaist` should be drawn on the **front** of the vest, `holsterinsertchest` and `holsterremovechest` in the middle of the chest; the mod rotates them.
 
