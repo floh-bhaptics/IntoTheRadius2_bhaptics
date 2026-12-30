@@ -11,7 +11,7 @@
 local APP_ID  = "6b34e1b502d1eafbe304d231"
 local API_KEY = "JprSoFieAdbJNsT6YTy2"
 
-local MOD_VERSION = "0.6.0"   -- keep in sync with the release tag (v0.6.0)
+local MOD_VERSION = "0.7.0"   -- keep in sync with the release tag (v0.7.0)
 local MOD_TAG     = "[IntoTheRadius2_bhaptics] "
 local DEBUG       = true      -- true: log every hook registration and every effect. Set it to false for a release!
 
@@ -346,10 +346,11 @@ local function HandHolding(actor)
     return nil
 end
 
+local GRAB_EFFECT = { Left = "Grab_L", Right = "Grab_R" }
+
 local function GrabEffect(hand)
     if IsQuiet() or Throttled("Grab" .. hand, 100) then return end
-    Effect("GrabItemArms" .. hand)
-    Effect("GrabItemVest" .. hand)
+    Effect(GRAB_EFFECT[hand])
 end
 
 local function OnGripped(Context, GripInfo)
@@ -498,9 +499,8 @@ local function OnShotFired(Context)
     end
     if Throttled("Shot" .. path, 30) then return end
     local intensity, duration = RecoilOf(gun)
-    local suffix = twoHanded and "" or (hand == "Left" and "_L" or "_R")
-    Effect("RecoilArm" .. suffix, intensity, duration)
-    Effect("RecoilVest" .. suffix, intensity, duration)
+    local suffix = twoHanded and "_TwoHanded" or (hand == "Left" and "_L" or "_R")
+    Effect("Recoil" .. suffix, intensity, duration)
 end
 
 -- ─── Holsters, pouches and backpack ───────────────────────────────────────────
@@ -585,9 +585,9 @@ local function SlotChanged(slot, inserted, source)
     if IsQuiet() or Throttled("Slot" .. path .. tostring(inserted), 500) then return end
 
     if kind == "ArmLeft" then
-        Effect("GrabItemArmsLeft")
+        Effect(GRAB_EFFECT.Left)
     elseif kind == "ArmRight" then
-        Effect("GrabItemArmsRight")
+        Effect(GRAB_EFFECT.Right)
     else
         -- The two item slots are always on the chest, the tablet and these holsters on the belt
         local place = nil
@@ -673,7 +673,7 @@ local function MaxHealth()
     return maxHealth
 end
 
--- kind: "bullet", "melee" or "other"
+-- kind: "bullet", "melee", "electric" or "other"
 local function DamageEffect(damage, angle, kind)
     if IsQuiet() or dead then return end
     lastDamageEffect = NowMs()
@@ -684,6 +684,8 @@ local function DamageEffect(damage, angle, kind)
         Effect("BulletHit", intensity, 1, angle)
     elseif kind == "melee" then
         Effect("BladeHit", intensity, 1, angle)
+    elseif kind == "electric" then
+        Effect("AnomalyDischarge", intensity, 1, angle)
     elseif angle then
         Effect("ImpactFront", intensity, 1, angle)
     else
@@ -705,6 +707,7 @@ end
 
 local function HitKind(damageType, causer, enemy)
     local typeName, causerName = ClassName(damageType), ClassName(causer)
+    if causerName:find("Anomaly_ElectricField", 1, true) then return "electric" end
     -- Everything that isn't a plain hit: explosions, anomalies, fire, water, falling, the Tide
     for _, other in ipairs({ "Explosion", "Anomaly", "Fire", "Water", "Fall", "Tide", "Environmental" }) do
         if typeName:find("DT_" .. other, 1, true) or typeName:find("DmgTypeBP_" .. other, 1, true) then return "other" end
@@ -730,7 +733,7 @@ local function OnAnyDamageTaken(Context, Actor, Damage, DamageType, InstigatedBy
     if not IsEnemy(enemy) then enemy = IsEnemy(causer) and causer or nil end
     local kind = HitKind(damageType, causer, enemy)
     local angle = nil
-    if enemy ~= nil and kind ~= "other" then angle = VestAngleTo(ActorLocation(enemy)) end
+    if enemy ~= nil and (kind == "bullet" or kind == "melee") then angle = VestAngleTo(ActorLocation(enemy)) end
     if angle == nil and IsValid(causer) and not IsPlayer(causer) then angle = VestAngleTo(ActorLocation(causer)) end
     Debug("Damage %.1f, %s: type %s, causer %s, enemy %s, %s", damage, kind, LastName(ClassName(damageType)),
         LastName(ClassName(causer)), LastName(PathOf(enemy)), angle and string.format("angle %.0f", angle) or "no direction")

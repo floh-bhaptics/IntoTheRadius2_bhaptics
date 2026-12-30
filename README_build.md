@@ -10,8 +10,8 @@ Names are lower case in the portal. Intensity is 1.0 unless noted.
 |---|---|
 | `heartbeat` | Mod connected; every second below 25 health (up to 10 times) |
 | `staminalow` | Out of breath: every second below 35 stamina (up to 5 times) |
-| `recoilarm_l`, `recoilarm_r`, `recoilvest_l`, `recoilvest_r` | Gun fired with one hand; intensity and duration 1.0 pistols, 1.5 shotguns and semi-automatic rifles, 2.0 other rifles |
-| `recoilarm`, `recoilvest` | Same, gun held with both hands |
+| `recoil_l`, `recoil_r` | Gun fired with one hand; intensity and duration 1.0 pistols, 1.5 shotguns and semi-automatic rifles, 2.0 other rifles |
+| `recoil_twohanded` | Same, gun held with both hands |
 | `bullethit` | Shot by an enemy (angle), 0.4 – 1.0 by damage |
 | `bladehit` | Hit by an enemy up close (angle), 0.4 – 1.0 by damage |
 | `impactfront` | Other damage with a known direction (angle), 0.4 – 1.0 by damage |
@@ -19,7 +19,7 @@ Names are lower case in the portal. Intensity is 1.0 unless noted.
 | `shotvisor` | Together with all of them |
 | `explosionnearby` | Explosion within 25 m, 1.0 – 0.3 by distance |
 | `explosionface` | Explosion within 5 m |
-| `anomalydischarge` | Electric anomaly discharges within 10 m (angle), 1.0 – 0.2 by distance |
+| `anomalydischarge` | Electric anomaly discharges within 10 m (angle), 1.0 – 0.2 by distance; damage from an electric field (angle), 0.4 – 1.0 by damage |
 | `parasiteattach`, `parasiteremove` | Parasite attaches / is pulled off, by its position on the body (angle) |
 | `parasiteexplode` | Parasite explodes within 5 m (angle), 1.0 – 0.3 by distance |
 | `tidealarm` | Pulse in the last 2 minutes before the Tide, every 5 s and then faster up to every second, 0.5 – 1.0 |
@@ -28,7 +28,7 @@ Names are lower case in the portal. Intensity is 1.0 unless noted.
 | `death` | Player dies |
 | `heal` | Injector, sleeping, or health goes up |
 | `drinking` | Eating, smoking |
-| `grabitemarmsleft`, `grabitemarmsright`, `grabitemvestleft`, `grabitemvestright` | Hand grabs something, or the slide of the gun is released. The arm events also play for the forearm slots |
+| `grab_l`, `grab_r` | Hand grabs something, or the slide of the gun is released; also for the forearm slots |
 | `grab_lock_l`, `grab_lock_r` | Hand locks on to an item far away |
 | `holsterinsertwaist`, `holsterremovewaist` | Anything put into / taken out of a holster, pouch or pocket on the belt, by its position (angle) |
 | `holsterinsertchest`, `holsterremovechest` | Same on the chest (angle) |
