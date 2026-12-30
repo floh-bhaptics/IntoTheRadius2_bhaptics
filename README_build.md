@@ -11,9 +11,17 @@ Names are lower case in the portal. Intensity is 1.0 unless noted.
 | `heartbeat` | Mod connected; every second below 25 health (up to 10 times) or 35 stamina (up to 5 times) |
 | `recoilarm_l`, `recoilarm_r`, `recoilvest_l`, `recoilvest_r` | Gun fired with one hand; intensity and duration 1.0 pistols, 1.5 shotguns and semi-automatic rifles, 2.0 other rifles |
 | `recoilarm`, `recoilvest` | Same, gun held with both hands |
-| `impactfront` | Damage with a known direction (angle), 0.4 – 1.0 by damage |
+| `bullethit` | Shot by an enemy (angle), 0.4 – 1.0 by damage |
+| `bladehit` | Hit by an enemy up close (angle), 0.4 – 1.0 by damage |
+| `impactfront` | Other damage with a known direction (angle), 0.4 – 1.0 by damage |
 | `impact` | Damage without a direction, 0.4 – 1.0 by damage |
-| `shotvisor` | Together with both of them |
+| `shotvisor` | Together with all of them |
+| `explosionnearby` | Explosion within 25 m, 1.0 – 0.3 by distance |
+| `explosionface` | Explosion within 5 m |
+| `anomalydischarge` | Electric anomaly discharges within 10 m (angle), 1.0 – 0.2 by distance |
+| `parasiteattach`, `parasiteremove` | Parasite attaches / is pulled off, by its position on the body (angle) |
+| `parasiteexplode` | Parasite explodes within 5 m (angle), 1.0 – 0.3 by distance |
+| `tidealarm` | Pulse while the alarm is on before the Tide, every 5 s and then faster up to every second, 0.5 – 1.0 |
 | `death` | Player dies |
 | `heal` | Injector, sleeping, or health goes up |
 | `drinking` | Eating, smoking |
@@ -25,7 +33,7 @@ Names are lower case in the portal. Intensity is 1.0 unless noted.
 | `backpackstore`, `backpackretrieve` | Backpack on / off the shoulder, or closed / opened; vest put on / taken off (front and back) |
 | `onjump`, `landafterjump` | Jump; landing faster than 250 cm/s |
 
-`impactfront`, `holsterinsertwaist` and `holsterremovewaist` should be drawn on the **front** of the vest, `holsterinsertchest` and `holsterremovechest` in the middle of the chest; the mod rotates them.
+`impactfront`, `bullethit`, `bladehit`, `anomalydischarge`, the `parasite...` events, `holsterinsertwaist` and `holsterremovewaist` should be drawn on the **front** of the vest, `holsterinsertchest` and `holsterremovechest` in the middle of the chest; the mod rotates them.
 
 ## Building
 
@@ -37,6 +45,7 @@ Open `IntoTheRadius2_bhaptics.sln` in Visual Studio and build the `Deploy|x64` c
 For a release:
 - `MOD_VERSION` at the top of `scripts\main.lua` has to match the release tag
 - `DEBUG` has to be `false`
+- `TEST_TIDE_AFTER_MIN` has to be `0`
 
 ## Debugging
 

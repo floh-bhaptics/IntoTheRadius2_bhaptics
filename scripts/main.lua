@@ -11,9 +11,14 @@
 local APP_ID  = "6b34e1b502d1eafbe304d231"
 local API_KEY = "JprSoFieAdbJNsT6YTy2"
 
-local MOD_VERSION = "0.1.0"   -- keep in sync with the release tag (v0.1.0)
+local MOD_VERSION = "0.2.0"   -- keep in sync with the release tag (v0.2.0)
 local MOD_TAG     = "[IntoTheRadius2_bhaptics] "
 local DEBUG       = true      -- true: log every hook registration and every effect. Set it to false for a release!
+
+-- Test cheat: after this many minutes of playing, the game clock jumps to shortly
+-- before the Tide (once per game start). This changes the savegame!
+-- Set it to 0 for a release!
+local TEST_TIDE_AFTER_MIN = 5
 
 -- ─── Tuning ───────────────────────────────────────────────────────────────────
 
@@ -31,6 +36,18 @@ local HEARTBEAT_MS     = 1000
 local DAMAGE_MIN_INTENSITY = 0.4
 local DAMAGE_FULL_AT       = 0.25   -- a hit for 25 % of max health plays at full intensity
 local DAMAGE_PAUSE_MS      = 80     -- pellets and damage over time: at most one effect in this time
+
+local MELEE_RANGE      = 300    -- cm, an enemy closer than this hits with claws or fists, unless a bullet is reported
+
+-- Effects that fade with the distance: { radius in cm, intensity at the center, intensity at the edge }
+local EXPLOSION        = { 2500, 1.0, 0.3 }
+local DISCHARGE        = { 1000, 1.0, 0.2 }     -- electric anomaly
+local PARASITE_BLAST   = {  500, 1.0, 0.3 }
+local EXPLOSION_FACE   = 500    -- cm, closer explosions also play on the head
+
+local TIDE_TICK_MS        = 500
+local TIDE_ALARM_SLOW_MS  = 5000    -- time between two alarm pulses when the alarm starts ...
+local TIDE_ALARM_FAST_MS  = 1000    -- ... and right before the Tide
 
 local MOVE_TICK_MS     = 50
 local JUMP_MIN_SPEED   = 100    -- cm/s upwards when leaving the ground, slower is not a jump
@@ -474,11 +491,20 @@ local function SlotLocation(slot, owner)
     return ActorLocation(owner)
 end
 
+-- A parasite sits on one of 14 slots on the player's body. Reported by the slot and
+-- by the parasites component, only the first one counts.
+local function ParasiteEffect(attached, location, source)
+    Debug("Parasite %s (%s)", attached and "attached" or "pulled off", source)
+    if IsQuiet() or dead or Throttled("Parasite" .. tostring(attached), 300) then return end
+    Effect(attached and "ParasiteAttach" or "ParasiteRemove", 1, 1, (BodyPosition(location)))
+end
+
 -- The slots of vest modules, the vest itself, the backpack and the forearms,
 -- matched against the component name. First match counts.
 local SLOTS = {
     { "Bandolier",       nil },         -- on guns
     { "ACM_Magazines",   nil },         -- ammo loader
+    { "ParasiteSlot",    "Parasite" },
     { "LeftForearm",     "ArmLeft" },
     { "RightForearm",    "ArmRight" },
     { "RightWrist",      "ArmRight" },
@@ -502,6 +528,10 @@ local function SlotChanged(slot, inserted, source)
     local owner = CallObject(slot, "GetOwner")
     if not CarriedByPlayer(owner) then return end
     Debug("Slot %s of %s: %s (%s)", name, LastName(PathOf(owner)), inserted and "item in" or "item out", source)
+    if kind == "Parasite" then
+        ParasiteEffect(inserted, SlotLocation(slot, nil), "slot")
+        return
+    end
     if IsQuiet() or Throttled("Slot" .. path .. tostring(inserted), 500) then return end
 
     if kind == "ArmLeft" then
@@ -585,13 +615,18 @@ local function MaxHealth()
     return maxHealth
 end
 
-local function DamageEffect(damage, angle)
+-- kind: "bullet", "melee" or "other"
+local function DamageEffect(damage, angle, kind)
     if IsQuiet() or dead then return end
     lastDamageEffect = NowMs()
     if Throttled("Damage", DAMAGE_PAUSE_MS) then return end
     local share = Clamp(damage / (MaxHealth() * DAMAGE_FULL_AT), 0, 1)
     local intensity = DAMAGE_MIN_INTENSITY + (1 - DAMAGE_MIN_INTENSITY) * share
-    if angle then
+    if kind == "bullet" then
+        Effect("BulletHit", intensity, 1, angle)
+    elseif kind == "melee" then
+        Effect("BladeHit", intensity, 1, angle)
+    elseif angle then
         Effect("ImpactFront", intensity, 1, angle)
     else
         Effect("Impact", intensity)
@@ -599,18 +634,49 @@ local function DamageEffect(damage, angle)
     Effect("ShotVisor", intensity)
 end
 
+-- "Class /Path/Name.Name_C" of an object, "" if it isn't valid
+local function ClassName(obj)
+    if not IsValid(obj) then return "" end
+    local ran, name = pcall(function() return obj:GetClass():GetFullName() end)
+    return ran and type(name) == "string" and name or ""
+end
+
+local function IsEnemy(actor)
+    return IsValid(actor) and not IsPlayer(actor) and ClassName(actor):find("/AI/Enemies/", 1, true) ~= nil
+end
+
+local function HitKind(damageType, causer, enemy)
+    local typeName, causerName = ClassName(damageType), ClassName(causer)
+    -- Everything that isn't a plain hit: explosions, anomalies, fire, water, falling, the Tide
+    for _, other in ipairs({ "Explosion", "Anomaly", "Fire", "Water", "Fall", "Tide", "Environmental" }) do
+        if typeName:find("DT_" .. other, 1, true) or typeName:find("DmgTypeBP_" .. other, 1, true) then return "other" end
+    end
+    if typeName:find("DT_Creep", 1, true) then return "melee" end
+    if causerName:find("BulletProjectile", 1, true) or causerName:find("TraceProjectile", 1, true)
+        or causerName:find("/Items/Firearms/", 1, true) then
+        return "bullet"
+    end
+    if causerName:find("Projectile", 1, true) or enemy == nil then return "other" end
+    local from, to = ActorLocation(enemy), ActorLocation(Player())
+    if from == nil or to == nil then return "other" end
+    local dx, dy = from.X - to.X, from.Y - to.Y
+    return math.sqrt(dx * dx + dy * dy) < MELEE_RANGE and "melee" or "bullet"
+end
+
 local function OnAnyDamageTaken(Context, Actor, Damage, DamageType, InstigatedBy, DamageCauser)
     local damage = Get(Damage)
     if not IsPlayer(Get(Actor)) or type(damage) ~= "number" or damage <= 0 then return end
-    local causer, instigator = Get(DamageCauser), Get(InstigatedBy)
+    local causer, instigator, damageType = Get(DamageCauser), Get(InstigatedBy), Get(DamageType)
+    -- The enemy tells more than the bullet, which is already at the player
+    local enemy = IsValid(instigator) and Prop(instigator, "Pawn") or nil
+    if not IsEnemy(enemy) then enemy = IsEnemy(causer) and causer or nil end
+    local kind = HitKind(damageType, causer, enemy)
     local angle = nil
-    -- The shooter tells more than the bullet, which is already at the player
-    local shooter = IsValid(instigator) and Prop(instigator, "Pawn") or nil
-    if shooter ~= nil and not IsPlayer(shooter) then angle = VestAngleTo(ActorLocation(shooter)) end
+    if enemy ~= nil and kind ~= "other" then angle = VestAngleTo(ActorLocation(enemy)) end
     if angle == nil and IsValid(causer) and not IsPlayer(causer) then angle = VestAngleTo(ActorLocation(causer)) end
-    Debug("Damage %.1f by %s, %s", damage, LastName(PathOf(causer)),
-        angle and string.format("angle %.0f", angle) or "no direction")
-    DamageEffect(damage, angle)
+    Debug("Damage %.1f, %s: type %s, causer %s, enemy %s, %s", damage, kind, LastName(ClassName(damageType)),
+        LastName(ClassName(causer)), LastName(PathOf(enemy)), angle and string.format("angle %.0f", angle) or "no direction")
+    DamageEffect(damage, angle, kind)
 end
 
 local function HealEffect(source)
@@ -657,6 +723,156 @@ local function OnMouth(source)
     end
 end
 
+-- ─── Explosions, parasites and anomalies ──────────────────────────────────────
+
+-- Plays an effect that fades with the distance. Returns the distance if it played.
+local function EffectAt(eventName, location, fade, directional)
+    local playerLocation = ActorLocation(Player())
+    if location == nil or playerLocation == nil or IsQuiet() or dead then return nil end
+    local dx, dy, dz = location.X - playerLocation.X, location.Y - playerLocation.Y, location.Z - playerLocation.Z
+    local distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+    Debug("%s at %.1f m", eventName, distance / 100)
+    if distance > fade[1] or Throttled(eventName, 150) then return nil end
+    local intensity = fade[2] - (fade[2] - fade[3]) * (distance / fade[1])
+    Effect(eventName, intensity, 1, directional and VestAngleTo(location) or 0)
+    return distance
+end
+
+-- Grenades, launcher grenades, the Cube's projectiles, exploding Fragments, ...
+-- all have the same explosion component.
+-- The nearby effect is not directional on purpose, it belongs in the lower back.
+local function OnExploded(Context)
+    local component = Get(Context)
+    if not IsValid(component) or Number(component, "ExplosionDamage") == 0 then return end
+    local owner = CallObject(component, "GetOwner")
+    Debug("Explosion of %s", LastName(PathOf(owner)))
+    local distance = EffectAt("ExplosionNearby", ActorLocation(owner), EXPLOSION, false)
+    if distance and distance < EXPLOSION_FACE then Effect("ExplosionFace") end
+end
+
+local function OnParasiteAttach(Context)
+    local component = Get(Context)
+    if not IsPlayerPart(component) then return end
+    local slot = Prop(component, "CurrentSlot")
+    ParasiteEffect(true, slot and SlotLocation(slot, nil), "component")
+end
+
+local function OnParasiteRemove(Context, TargetParasite)
+    if not IsPlayerPart(Get(Context)) then return end
+    ParasiteEffect(false, ActorLocation(Get(TargetParasite)), "component")
+end
+
+local function OnParasiteExplode(Context)
+    EffectAt("ParasiteExplode", ActorLocation(Get(Context)), PARASITE_BLAST, true)
+end
+
+local function OnDischarge(Context)
+    EffectAt("AnomalyDischarge", ActorLocation(Get(Context)), DISCHARGE, true)
+end
+
+-- ─── The Tide ─────────────────────────────────────────────────────────────────
+-- So far only the alarm has an effect. The wave and the whiteout are just logged,
+-- to find out when exactly they happen.
+
+local timePath   = nil      -- the game's clock, a new one in every level
+local playedMs   = 0
+local tideTested = TEST_TIDE_AFTER_MIN <= 0
+local tideTries  = 0
+local lastPulse  = 0
+local tideState  = nil
+local alarmStart = nil
+
+local function TimeSubsystem()
+    local time = timePath and StaticFindObject(timePath) or nil
+    if not IsValid(time) then
+        time = FindFirstOf("RadiusTimeSubsystem")
+        timePath = PathOf(time)
+    end
+    return IsValid(time) and time or nil
+end
+
+local function AlarmStartSeconds()
+    if alarmStart == nil then
+        local config = StaticFindObject("/Game/ITR2/Configurations/DA_GameConfig.DA_GameConfig")
+        alarmStart = IsValid(config) and Number(config, "TideAlarmStartSeconds") or 0
+        Debug("Tide alarm starts %.0f s before the Tide", alarmStart)
+    end
+    return alarmStart
+end
+
+local function SecondsText(seconds)
+    return type(seconds) == "number" and string.format("%.0f s to the Tide", seconds) or "time to the Tide unknown"
+end
+
+local function OnTideLog(source)
+    return function()
+        local time = TimeSubsystem()
+        Debug("TIDE event %s (%s)", source, SecondsText(time and Call(time, "GetSecondsTillTide")))
+    end
+end
+
+-- Logs what the Tide's visual effect is doing
+local function LogTideState(seconds)
+    local fx = PlayerPart("BPC_PlayerPostProcess")
+    if fx == nil then return end
+    if tideState == nil then
+        for _, name in ipairs({ "TideFXTotalDuration", "TideFXAppearDuration", "TideWhiteoutDuration",
+                                "AfterTideTimerDuration", "AfterTideFXClearDuration" }) do
+            Debug("TIDE setting %s = %s", name, tostring(Number(fx, name)))
+        end
+    end
+    local ran, state = pcall(function()
+        return string.format("visuals %s, started %s, audio %s", tostring(fx.EnableTideVisuals),
+            tostring(fx.TideHasStarted), tostring(fx.TideAudioStarted))
+    end)
+    if not ran then return end
+    local running = state:find("started true", 1, true) ~= nil
+    if state ~= tideState or running then
+        Debug("TIDE state: %s, timer %s, after %s (%s)", state, tostring(Number(fx, "TideTimerBuffer")),
+            tostring(Number(fx, "AfterTideTimer")), SecondsText(seconds))
+    end
+    tideState = state
+end
+
+-- Winds the game clock forward to shortly before the alarm
+local function TestTide(time, seconds)
+    if tideTested then return end
+    playedMs = playedMs + TIDE_TICK_MS
+    if playedMs < TEST_TIDE_AFTER_MIN * 60000 then return end
+    local skip = math.floor(seconds - AlarmStartSeconds() - 30)
+    if skip <= 0 or tideTries >= 5 then
+        Log("TEST: Tide cheat finished, " .. SecondsText(seconds))
+        tideTested = true
+        return
+    end
+    tideTries = tideTries + 1
+    Log("TEST: Tide cheat, clock forward by " .. skip .. " s (" .. SecondsText(seconds) .. ")")
+    local ran, err = pcall(function() time:AddSeconds(skip) end)
+    if not ran then
+        Log("TEST: Tide cheat failed: " .. tostring(err))
+        tideTested = true
+    end
+end
+
+local function TideTick()
+    if IsQuiet() or menuOpen or Player() == nil then return end
+    local time = TimeSubsystem()
+    local seconds = time and Call(time, "GetSecondsTillTide")
+    if DEBUG then LogTideState(seconds) end
+    if type(seconds) ~= "number" or seconds <= 0 then return end
+    TestTide(time, seconds)
+
+    local start = AlarmStartSeconds()
+    if dead or start <= 0 or seconds > start then return end
+    local left = seconds / start        -- 1 when the alarm starts, 0 when the Tide comes
+    local interval = TIDE_ALARM_FAST_MS + (TIDE_ALARM_SLOW_MS - TIDE_ALARM_FAST_MS) * left
+    -- Half a tick of tolerance, otherwise every pulse would come up to a tick late
+    if NowMs() - lastPulse < interval - TIDE_TICK_MS / 2 then return end
+    lastPulse = NowMs()
+    Debug("Tide alarm, %s", SecondsText(seconds))
+    Effect("TideAlarm", 1.0 - 0.5 * left)
+end
+
 -- ─── Menu ─────────────────────────────────────────────────────────────────────
 
 local function OnMenu(open)
@@ -698,6 +914,19 @@ local HOOKS = {
     { BPS .. "HolstersAndHolders/BP_HolderVolume.BP_HolderVolume_C:OnGrippedAttachedActor", OnHolderGripped },
     { BPS .. "HolstersAndHolders/BPC_ItemHolster.BPC_ItemHolster_C:OnItemHolsterAttachChanged_Event", OnBodyHolster },
     { BPS .. "Items/Equipment/Backpacks/BPA_Backpack_Base.BPA_Backpack_Base_C:Change Backpack State", OnBackpackState },
+
+    -- Explosions, parasites and anomalies
+    { "/Script/IntoTheRadius2.RadiusExplosionComponent:MulticastOnExploded",            OnExploded },
+    { "/Script/IntoTheRadius2.RadiusExplosionComponent:Explode",                        OnExploded },
+    { BPS .. "Anomalies/Parasites/BP_ParasitesComponent.BP_ParasitesComponent_C:AttachParasite", OnParasiteAttach },
+    { BPS .. "Anomalies/Parasites/BP_ParasitesComponent.BP_ParasitesComponent_C:RemoveOnGripped", OnParasiteRemove },
+    { BPS .. "Anomalies/Parasites/BP_Parasite.BP_Parasite_C:Explode",                   OnParasiteExplode },
+    { BPS .. "Anomalies/BP_Anomaly_Statica.BP_Anomaly_Statica_C:Multicast_Discharge",   OnDischarge },
+
+    -- The Tide (log only)
+    { BPS .. "Player/BPC_PlayerPostProcess.BPC_PlayerPostProcess_C:OnTide",             OnTideLog("OnTide") },
+    { PAWN .. "Locally_OnTideEventHappening",                                           OnTideLog("Locally_OnTideEventHappening") },
+    { "/Script/IntoTheRadius2.RadiusSpawnControlSubsystem:OnTideEvent",                 OnTideLog("OnTideEvent") },
 
     -- Menu
     { PAWN .. "Locally_OnIngameMenuOpened",                                             OnMenu(true) },
@@ -845,6 +1074,7 @@ local function UpdatePlayer()
     lastShot = {}
     airborne, jumped, fallSpeed = nil, false, 0
     healthBeats, staminaBeats = 0, 0
+    timePath, tideState = nil, nil
     if path == nil then
         Debug("Player gone, waiting for the next one.")
         return false
@@ -869,5 +1099,6 @@ end
 Loop("Poll",      POLL_INTERVAL_MS, PollTick)
 Loop("Heartbeat", HEARTBEAT_MS,     HeartbeatTick)
 Loop("Move",      MOVE_TICK_MS,     MoveTick)
+Loop("Tide",      TIDE_TICK_MS,     TideTick)
 
 Log("Version " .. MOD_VERSION .. " loaded" .. (DEBUG and " (debug logging on)" or "") .. ", waiting for the player...")
