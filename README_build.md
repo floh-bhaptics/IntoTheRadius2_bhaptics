@@ -49,7 +49,6 @@ Open `IntoTheRadius2_bhaptics.sln` in Visual Studio and build the `Deploy|x64` c
 For a release:
 - `MOD_VERSION` at the top of `scripts\main.lua` has to match the release tag
 - `DEBUG` has to be `false`
-- `TEST_TIDE_AFTER_MIN` has to be `0`
 
 ## Debugging
 

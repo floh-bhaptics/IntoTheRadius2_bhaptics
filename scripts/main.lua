@@ -11,15 +11,9 @@
 local APP_ID  = "6b34e1b502d1eafbe304d231"
 local API_KEY = "JprSoFieAdbJNsT6YTy2"
 
-local MOD_VERSION = "0.7.0"   -- keep in sync with the release tag (v0.7.0)
+local MOD_VERSION = "2.0.0"   -- keep in sync with the release tag (v2.0.0)
 local MOD_TAG     = "[IntoTheRadius2_bhaptics] "
 local DEBUG       = true      -- true: log every hook registration and every effect. Set it to false for a release!
-
--- Test cheat: after this many minutes outside the base, the game clock jumps to
--- TEST_TIDE_LEAD_S before the Tide (once per game start). This changes the savegame!
--- Set it to 0 for a release!
-local TEST_TIDE_AFTER_MIN = 0
-local TEST_TIDE_LEAD_S    = 150
 
 -- ─── Tuning ───────────────────────────────────────────────────────────────────
 
@@ -836,11 +830,7 @@ end
 -- event comes. Without shelter the player dies one second later.
 
 local timePath   = nil      -- the game's clock, a new one in every level
-local playedMs   = 0
-local tideTested = TEST_TIDE_AFTER_MIN <= 0
-local tideTries  = 0
 local lastPulse  = 0
-local tideState  = nil
 local clock      = nil      -- last reading of the game clock: { real time, seconds to the Tide }
 local clockSpeed = 1        -- game seconds per real second
 
@@ -853,7 +843,7 @@ local function TimeSubsystem()
     return IsValid(time) and time or nil
 end
 
--- How fast the game clock runs. Jumps (sleeping, the test cheat) don't count.
+-- How fast the game clock runs. Jumps (sleeping) don't count.
 local function MeasureClock(seconds)
     local now = NowMs()
     if clock ~= nil and now - clock[1] < 5000 then return end
@@ -886,58 +876,12 @@ local function OnTide(Context)
     Effect("TideHit")
 end
 
--- Logs what the Tide's visual effect is doing
-local function LogTideState(seconds)
-    local fx = PlayerPart("BPC_PlayerPostProcess")
-    if fx == nil then return end
-    if tideState == nil then
-        for _, name in ipairs({ "TideFXTotalDuration", "TideFXAppearDuration", "TideWhiteoutDuration",
-                                "AfterTideTimerDuration", "AfterTideFXClearDuration" }) do
-            Debug("TIDE setting %s = %s", name, tostring(Number(fx, name)))
-        end
-    end
-    local ran, state = pcall(function()
-        return string.format("visuals %s, started %s, audio %s", tostring(fx.EnableTideVisuals),
-            tostring(fx.TideHasStarted), tostring(fx.TideAudioStarted))
-    end)
-    if not ran then return end
-    local running = state:find("started true", 1, true) ~= nil
-    if state ~= tideState or running then
-        Debug("TIDE state: %s, timer %s, after %s (%s)", state, tostring(Number(fx, "TideTimerBuffer")),
-            tostring(Number(fx, "AfterTideTimer")), SecondsText(seconds))
-    end
-    tideState = state
-end
-
--- Winds the game clock forward to shortly before the Tide
-local function TestTide(time, seconds)
-    if tideTested or playerPath:find("/Hub/", 1, true) then return end
-    playedMs = playedMs + TIDE_TICK_MS
-    if playedMs < TEST_TIDE_AFTER_MIN * 60000 then return end
-    local skip = math.floor(seconds - TEST_TIDE_LEAD_S * clockSpeed)
-    if skip <= 5 or tideTries >= 5 then
-        Log("TEST: Tide cheat finished, " .. SecondsText(seconds))
-        tideTested = true
-        return
-    end
-    tideTries = tideTries + 1
-    Log("TEST: Tide cheat, clock forward by " .. skip .. " s (" .. SecondsText(seconds) .. ")")
-    clock = nil
-    local ran, err = pcall(function() time:AddSeconds(skip) end)
-    if not ran then
-        Log("TEST: Tide cheat failed: " .. tostring(err))
-        tideTested = true
-    end
-end
-
 local function TideTick()
     if IsQuiet() or menuOpen or Player() == nil then return end
     local time = TimeSubsystem()
     local seconds = time and Call(time, "GetSecondsTillTide")
-    if DEBUG then LogTideState(seconds) end
     if type(seconds) ~= "number" or seconds <= 0 then return end
     MeasureClock(seconds)
-    TestTide(time, seconds)
 
     local realSeconds = seconds / clockSpeed
     if dead or realSeconds > TIDE_ALARM_S then return end
@@ -1203,7 +1147,7 @@ local function UpdatePlayer()
     playerLost, missing = false, {}
     airborne, jumped, fallSpeed = nil, false, 0
     healthBeats, staminaBeats = 0, 0
-    timePath, tideState, clock = nil, nil, nil
+    timePath, clock, clockSpeed = nil, nil, 1
     markerPath, gripState = nil, {}
     if path == nil then
         Debug("Player gone, waiting for the next one.")
