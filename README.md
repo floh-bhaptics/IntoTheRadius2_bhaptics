@@ -11,7 +11,7 @@ If you have Astienth's version installed, first delete `dwmapi.dll` and the fold
 ## Supported effects
 - **Guns:** recoil by weapon type, one- and two-handed, chambering a round
 - **Damage:** directional hits from bullets and claws, death
-- **The Zone:** explosions, electric anomalies, parasites, the Tide alarm
+- **The Zone:** explosions, electric anomalies, parasites, the Tide
 - **Health:** heartbeat at low health or stamina, healing, eating and smoking
 - **Gear:** holsters, pouches, vest and backpack
 - **Hands:** grabbing things

@@ -22,6 +22,8 @@ Names are lower case in the portal. Intensity is 1.0 unless noted.
 | `parasiteattach`, `parasiteremove` | Parasite attaches / is pulled off, by its position on the body (angle) |
 | `parasiteexplode` | Parasite explodes within 5 m (angle), 1.0 – 0.3 by distance |
 | `tidealarm` | Pulse in the last 2 minutes before the Tide, every 5 s and then faster up to every second, 0.5 – 1.0 |
+| `tidewave` | Every second in the last 7 seconds before the Tide, 0.3 – 1.0; not in the base |
+| `tidehit` | The Tide hits; not in the base |
 | `death` | Player dies |
 | `heal` | Injector, sleeping, or health goes up |
 | `drinking` | Eating, smoking |

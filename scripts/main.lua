@@ -11,7 +11,7 @@
 local APP_ID  = "6b34e1b502d1eafbe304d231"
 local API_KEY = "JprSoFieAdbJNsT6YTy2"
 
-local MOD_VERSION = "0.3.0"   -- keep in sync with the release tag (v0.3.0)
+local MOD_VERSION = "0.4.0"   -- keep in sync with the release tag (v0.4.0)
 local MOD_TAG     = "[IntoTheRadius2_bhaptics] "
 local DEBUG       = true      -- true: log every hook registration and every effect. Set it to false for a release!
 
@@ -48,6 +48,7 @@ local EXPLOSION_FACE   = 500    -- cm, closer explosions also play on the head
 
 local TIDE_TICK_MS        = 500
 local TIDE_ALARM_S        = 120     -- real seconds before the Tide. The game's own alarm starts 2.5 hours early
+local TIDE_WAVE_S         = 7       -- the wave builds up in the last seconds, after the alarm
 local TIDE_ALARM_SLOW_MS  = 5000    -- time between two alarm pulses when the alarm starts ...
 local TIDE_ALARM_FAST_MS  = 1000    -- ... and right before the Tide
 
@@ -57,7 +58,8 @@ local LAND_MIN_SPEED   = 250    -- cm/s downwards, slower landings are ignored (
 local LAND_JUMP_SPEED  = 100    -- ... unless it was a jump
 
 -- Where something is on the body (cm)
-local WAIST_BELOW_HEAD = 50     -- further below the head than this: waist, otherwise chest or upper back
+local BODY_BEHIND_HEAD = 14     -- the middle of the body is this far behind the headset
+local WAIST_BELOW_HEAD = 40     -- further below the head than this: waist, otherwise chest or upper back
 local BEHIND           = -12    -- backpack, further back than this: play it on the back
 
 -- Recoil per weapon: { part of the class path, intensity, duration }. First match counts.
@@ -419,7 +421,16 @@ local function Body()
     if location == nil or yaw == nil then return headLocation, headYaw, headLocation, headYaw end
     -- Nobody can turn the head this far, so the component isn't what we expect
     if AngleBetween(yaw, headYaw) > 110 then yaw = headYaw end
-    return location, yaw, headLocation, headYaw
+    -- The component lags behind the head. The gear is best described by the direction
+    -- halfway between both, seen from the middle of the body (measured in the game).
+    local middle = yaw + ((headYaw - yaw + 180) % 360 - 180) / 2
+    local rad = math.rad(middle)
+    location = {
+        X = location.X - BODY_BEHIND_HEAD * math.cos(rad),
+        Y = location.Y - BODY_BEHIND_HEAD * math.sin(rad),
+        Z = location.Z,
+    }
+    return location, middle, headLocation, headYaw
 end
 
 -- bHaptics angle: 0 = front, counter-clockwise: 90 = left, 180 = back, 270 = right
@@ -504,14 +515,15 @@ local function HolsterEffect(place, inserted)
 end
 
 -- Gear can be moved around the belt freely, so the effect is turned to where it is
-local function BodyEffect(location, inserted)
+-- place: "Chest" / "Waist" if it is known, otherwise the height decides
+local function BodyEffect(location, inserted, place)
     local name = inserted and "HolsterInsert" or "HolsterRemove"
     local angle, below = BodyPosition(location)
     if angle == nil then
         Effect(name .. "Chest")
-    elseif below > WAIST_BELOW_HEAD then
+    elseif place == "Waist" or (place == nil and below > WAIST_BELOW_HEAD) then
         Effect(name .. "Waist", 1, 1, angle)
-    elseif angle > 100 and angle < 260 then
+    elseif place == nil and angle > 100 and angle < 260 then
         Effect(name .. "Back")
     else
         Effect(name .. "Chest", 1, 1, angle)
@@ -575,7 +587,15 @@ local function SlotChanged(slot, inserted, source)
     elseif kind == "ArmRight" then
         Effect("GrabItemArmsRight")
     else
-        BodyEffect(SlotLocation(slot, owner), inserted)
+        -- The two item slots are always on the chest, the tablet and these holsters on the belt
+        local place = nil
+        if LastName(PathOf(owner)):find("ItemSlot", 1, true) then
+            place = "Chest"
+        elseif name:find("Tablet", 1, true) or name:find("SecondaryWeapon", 1, true)
+            or name:find("PistolMagazines", 1, true) then
+            place = "Waist"
+        end
+        BodyEffect(SlotLocation(slot, owner), inserted, place)
     end
 end
 
@@ -598,7 +618,7 @@ local function HolderChanged(holder, inserted)
     Debug("Holder %s: %s", name, inserted and "item in" or "item out")
     if IsQuiet() or Throttled("Holder" .. tostring(inserted), 200) then return end
     if name:find("Pouch", 1, true) then
-        BodyEffect(ActorLocation(holder), inserted)
+        BodyEffect(ActorLocation(holder), inserted, "Waist")
     else
         HolsterEffect(BodySide(ActorLocation(holder)) or "Chest", inserted)
     end
@@ -807,8 +827,8 @@ local function OnDischarge(Context)
 end
 
 -- ─── The Tide ─────────────────────────────────────────────────────────────────
--- So far only the alarm has an effect. The wave and the whiteout are just logged,
--- to find out when exactly they happen.
+-- Alarm in the last minutes, then the wave builds up and hits when the game's
+-- event comes. Without shelter the player dies one second later.
 
 local timePath   = nil      -- the game's clock, a new one in every level
 local playedMs   = 0
@@ -846,11 +866,19 @@ local function SecondsText(seconds)
     return type(seconds) == "number" and string.format("%.0f s to the Tide", seconds) or "time to the Tide unknown"
 end
 
-local function OnTideLog(source)
-    return function()
-        local time = TimeSubsystem()
-        Debug("TIDE event %s (%s)", source, SecondsText(time and Call(time, "GetSecondsTillTide")))
-    end
+-- The game doesn't show the Tide in the base
+local function TideIsVisible()
+    local fx = PlayerPart("BPC_PlayerPostProcess")
+    if fx == nil then return false end
+    local ran, visible = pcall(function() return fx.EnableTideVisuals end)
+    return ran and visible == true
+end
+
+local function OnTide(Context)
+    if not IsPlayerPart(Get(Context)) then return end
+    Debug("TIDE hits")
+    if IsQuiet() or dead or not TideIsVisible() then return end
+    Effect("TideHit")
 end
 
 -- Logs what the Tide's visual effect is doing
@@ -908,6 +936,13 @@ local function TideTick()
 
     local realSeconds = seconds / clockSpeed
     if dead or realSeconds > TIDE_ALARM_S then return end
+    if realSeconds <= TIDE_WAVE_S and TideIsVisible() then
+        if NowMs() - lastPulse < 1000 - TIDE_TICK_MS / 2 then return end
+        lastPulse = NowMs()
+        Debug("Tide wave, %.1f real seconds left", realSeconds)
+        Effect("TideWave", 1.0 - 0.7 * realSeconds / TIDE_WAVE_S)
+        return
+    end
     local left = realSeconds / TIDE_ALARM_S     -- 1 when the alarm starts, 0 when the Tide comes
     local interval = TIDE_ALARM_FAST_MS + (TIDE_ALARM_SLOW_MS - TIDE_ALARM_FAST_MS) * left
     -- Half a tick of tolerance, otherwise every pulse would come up to a tick late
@@ -966,10 +1001,8 @@ local HOOKS = {
     { BPS .. "Anomalies/Parasites/BP_Parasite.BP_Parasite_C:Explode",                   OnParasiteExplode },
     { BPS .. "Anomalies/BP_Anomaly_Statica.BP_Anomaly_Statica_C:Multicast_Discharge",   OnDischarge },
 
-    -- The Tide (log only)
-    { BPS .. "Player/BPC_PlayerPostProcess.BPC_PlayerPostProcess_C:OnTide",             OnTideLog("OnTide") },
-    { PAWN .. "Locally_OnTideEventHappening",                                           OnTideLog("Locally_OnTideEventHappening") },
-    { "/Script/IntoTheRadius2.RadiusSpawnControlSubsystem:OnTideEvent",                 OnTideLog("OnTideEvent") },
+    -- The Tide
+    { BPS .. "Player/BPC_PlayerPostProcess.BPC_PlayerPostProcess_C:OnTide",             OnTide },
 
     -- Menu
     { PAWN .. "Locally_OnIngameMenuOpened",                                             OnMenu(true) },
