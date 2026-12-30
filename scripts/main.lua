@@ -11,7 +11,7 @@
 local APP_ID  = "6b34e1b502d1eafbe304d231"
 local API_KEY = "JprSoFieAdbJNsT6YTy2"
 
-local MOD_VERSION = "2.0.0"   -- keep in sync with the release tag (v2.0.0)
+local MOD_VERSION = "2.0.1"   -- keep in sync with the release tag (v2.0.1)
 local MOD_TAG     = "[IntoTheRadius2_bhaptics] "
 local DEBUG       = true      -- true: log every hook registration and every effect. Set it to false for a release!
 
@@ -552,6 +552,7 @@ local SLOTS = {
     { "LeftForearm",     "ArmLeft" },
     { "RightForearm",    "ArmRight" },
     { "RightWrist",      "ArmRight" },
+    { "PlayerBodySlot_Vest", "Vest" },  -- the vest itself, game version 1.3 and newer
     { "InvSlot_",        "Body" },      -- weapons, magazines, tablet, items, ammo, ...
 }
 
@@ -560,6 +561,13 @@ local function SlotKind(name)
         if name:find(entry[1], 1, true) then return entry[2] end
     end
     return nil
+end
+
+local function VestEffect(on)
+    if Throttled("Vest", 500) then return end
+    local effect = on and "BackpackStore" or "BackpackRetrieve"
+    Effect(effect)
+    Effect(effect, 1, 1, 180)       -- back to front
 end
 
 -- Several of the game's functions report the same change, only the first one counts
@@ -578,7 +586,9 @@ local function SlotChanged(slot, inserted, source)
     end
     if IsQuiet() or Throttled("Slot" .. path .. tostring(inserted), 500) then return end
 
-    if kind == "ArmLeft" then
+    if kind == "Vest" then
+        VestEffect(inserted)
+    elseif kind == "ArmLeft" then
         Effect(GRAB_EFFECT.Left)
     elseif kind == "ArmRight" then
         Effect(GRAB_EFFECT.Right)
@@ -638,10 +648,7 @@ local function OnBodyHolster(Context, HolsterComponent, RadiusItem, Attached)
     if name:find("Backpack", 1, true) then
         BackpackEffect(attached)
     elseif name:find("Vest", 1, true) then
-        if Throttled("Vest", 500) then return end
-        local effect = attached and "BackpackStore" or "BackpackRetrieve"
-        Effect(effect)
-        Effect(effect, 1, 1, 180)       -- back to front
+        VestEffect(attached)            -- up to game version 1.2
     end
 end
 
@@ -703,7 +710,7 @@ local function HitKind(damageType, causer, enemy)
     local typeName, causerName = ClassName(damageType), ClassName(causer)
     if causerName:find("Anomaly_ElectricField", 1, true) then return "electric" end
     -- Everything that isn't a plain hit: explosions, anomalies, fire, water, falling, the Tide
-    for _, other in ipairs({ "Explosion", "Anomaly", "Fire", "Water", "Fall", "Tide", "Environmental" }) do
+    for _, other in ipairs({ "Explosion", "Anomaly", "Fire", "Water", "Fall", "Tide", "Environmental", "Distortion" }) do
         if typeName:find("DT_" .. other, 1, true) or typeName:find("DmgTypeBP_" .. other, 1, true) then return "other" end
     end
     if typeName:find("DT_Creep", 1, true) then return "melee" end
@@ -968,6 +975,8 @@ local HOOKS = {
 
 local registered = {}   -- path -> true
 local failed     = {}   -- path -> class address at the time registration failed
+local retry      = {}   -- path -> { time of the next try, pause }, for classes that aren't loaded
+local RETRY_MAX_MS = 60000
 
 local function ObjectAddress(obj)
     local ran, addr = pcall(function() return obj:GetAddress() end)
@@ -988,7 +997,14 @@ local function RegisterAvailableHooks()
     local added = 0
     for _, entry in ipairs(HOOKS) do
         local path, callback = entry[1], entry[2]
-        local cls = not registered[path] and StaticFindObject(path:match("^(.-):")) or nil
+        local wait = retry[path]
+        local try = not registered[path] and (wait == nil or NowMs() >= wait[1])
+        local cls = try and StaticFindObject(path:match("^(.-):")) or nil
+        if try and not IsValid(cls) then
+            -- Searching for something that isn't there is slow, so try less and less often
+            local pause = wait and math.min(wait[2] * 2, RETRY_MAX_MS) or POLL_INTERVAL_MS
+            retry[path] = { NowMs() + pause, pause }
+        end
         if IsValid(cls) then
             local addr = ObjectAddress(cls)
             if failed[path] ~= addr then
@@ -1149,6 +1165,7 @@ local function UpdatePlayer()
     healthBeats, staminaBeats = 0, 0
     timePath, clock, clockSpeed = nil, nil, 1
     markerPath, gripState = nil, {}
+    retry = {}
     if path == nil then
         Debug("Player gone, waiting for the next one.")
         return false
