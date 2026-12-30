@@ -14,7 +14,7 @@ If you have Astienth's version installed, first delete `dwmapi.dll` and the fold
 - **The Zone:** explosions, electric anomalies, parasites, the Tide
 - **Health:** heartbeat at low health, being out of breath, healing, eating and smoking
 - **Gear:** holsters, pouches, vest and backpack
-- **Hands:** grabbing things
+- **Hands:** grabbing things, locking on to distant items
 - **Movement:** jumping and landing
 
 ## Credits

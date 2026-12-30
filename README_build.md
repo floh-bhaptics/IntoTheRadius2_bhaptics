@@ -29,6 +29,7 @@ Names are lower case in the portal. Intensity is 1.0 unless noted.
 | `heal` | Injector, sleeping, or health goes up |
 | `drinking` | Eating, smoking |
 | `grabitemarmsleft`, `grabitemarmsright`, `grabitemvestleft`, `grabitemvestright` | Hand grabs something, or the slide of the gun is released. The arm events also play for the forearm slots |
+| `grab_lock_l`, `grab_lock_r` | Hand locks on to an item far away |
 | `holsterinsertwaist`, `holsterremovewaist` | Anything put into / taken out of a holster, pouch or pocket on the belt, by its position (angle) |
 | `holsterinsertchest`, `holsterremovechest` | Same on the chest (angle) |
 | `holsterinsertback`, `holsterremoveback` | Same on the upper back, or backpack behind the player |

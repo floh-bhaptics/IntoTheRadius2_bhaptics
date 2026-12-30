@@ -11,14 +11,14 @@
 local APP_ID  = "6b34e1b502d1eafbe304d231"
 local API_KEY = "JprSoFieAdbJNsT6YTy2"
 
-local MOD_VERSION = "0.5.0"   -- keep in sync with the release tag (v0.5.0)
+local MOD_VERSION = "0.6.0"   -- keep in sync with the release tag (v0.6.0)
 local MOD_TAG     = "[IntoTheRadius2_bhaptics] "
 local DEBUG       = true      -- true: log every hook registration and every effect. Set it to false for a release!
 
 -- Test cheat: after this many minutes outside the base, the game clock jumps to
 -- TEST_TIDE_LEAD_S before the Tide (once per game start). This changes the savegame!
 -- Set it to 0 for a release!
-local TEST_TIDE_AFTER_MIN = 5
+local TEST_TIDE_AFTER_MIN = 0
 local TEST_TIDE_LEAD_S    = 150
 
 -- ─── Tuning ───────────────────────────────────────────────────────────────────
@@ -47,10 +47,12 @@ local PARASITE_BLAST   = {  500, 1.0, 0.3 }
 local EXPLOSION_FACE   = 500    -- cm, closer explosions also play on the head
 
 local TIDE_TICK_MS        = 500
-local TIDE_ALARM_S        = 120     -- real seconds before the Tide. The game's own alarm starts 2.5 hours early
+local TIDE_ALARM_S        = 120     -- real seconds before the Tide. The game's own alarm starts 4 to 5 minutes before it
 local TIDE_WAVE_S         = 7       -- the wave builds up in the last seconds, after the alarm
 local TIDE_ALARM_SLOW_MS  = 5000    -- time between two alarm pulses when the alarm starts ...
 local TIDE_ALARM_FAST_MS  = 1000    -- ... and right before the Tide
+
+local LOCK_TICK_MS     = 50     -- how often we check if a hand locks on to something far away
 
 local MOVE_TICK_MS     = 50
 local JUMP_MIN_SPEED   = 100    -- cm/s upwards when leaving the ground, slower is not a jump
@@ -1124,6 +1126,50 @@ local function HeartbeatTick()
     end
 end
 
+-- ─── Grabbing from a distance ─────────────────────────────────────────────────
+-- The actor that draws the markers on the items knows what each hand points at.
+-- There is no event for the lock, so we watch for the state to change.
+
+local DISTANCE_LOCKED = 3       -- EGripState::DistanceLocked
+local LOCK_EFFECT     = { Left = "Grab_Lock_L", Right = "Grab_Lock_R" }
+local markerPath      = nil
+local gripState       = {}
+
+-- Only called with the slow poll, searching is expensive
+local function FindGripMarkers()
+    if markerPath ~= nil or playerPath == nil or playerLost then return end
+    local level = playerPath:match("^(.*PersistentLevel%.)")
+    for _, markers in pairs(FindAllOf("BP_GripSelectorsController_C") or {}) do
+        local path = PathOf(markers)
+        if path and level and path:sub(1, #level) == level then
+            markerPath = path
+            Debug("Grip markers found: %s", LastName(path))
+            return
+        end
+    end
+end
+
+local function LockTick()
+    if markerPath == nil or playerPath == nil or playerLost then return end
+    local markers = StaticFindObject(markerPath)
+    if not IsValid(markers) then
+        markerPath = nil
+        return
+    end
+    for _, hand in ipairs(HANDS) do
+        local state = Number(markers, hand .. "GripStateCached")
+        if state == nil then
+            LogOnce("Can't read what the hands point at.")
+        elseif state ~= gripState[hand] then
+            gripState[hand] = state
+            if state == DISTANCE_LOCKED and not menuOpen and not dead and not IsQuiet() then
+                Debug("%s hand locks on to something", hand)
+                Effect(LOCK_EFFECT[hand])
+            end
+        end
+    end
+end
+
 -- ─── Finding the player ───────────────────────────────────────────────────────
 
 local function IsLocal(pawn)
@@ -1155,6 +1201,7 @@ local function UpdatePlayer()
     airborne, jumped, fallSpeed = nil, false, 0
     healthBeats, staminaBeats = 0, 0
     timePath, tideState, clock = nil, nil, nil
+    markerPath, gripState = nil, {}
     if path == nil then
         Debug("Player gone, waiting for the next one.")
         return false
@@ -1164,7 +1211,10 @@ local function UpdatePlayer()
 end
 
 local function PollTick()
-    if UpdatePlayer() then RegisterAvailableHooks() end
+    if UpdatePlayer() then
+        RegisterAvailableHooks()
+        FindGripMarkers()
+    end
 end
 
 -- ─── Loops ────────────────────────────────────────────────────────────────────
@@ -1180,5 +1230,6 @@ Loop("Poll",      POLL_INTERVAL_MS, PollTick)
 Loop("Heartbeat", HEARTBEAT_MS,     HeartbeatTick)
 Loop("Move",      MOVE_TICK_MS,     MoveTick)
 Loop("Tide",      TIDE_TICK_MS,     TideTick)
+Loop("Lock",      LOCK_TICK_MS,     LockTick)
 
 Log("Version " .. MOD_VERSION .. " loaded" .. (DEBUG and " (debug logging on)" or "") .. ", waiting for the player...")
