@@ -11,7 +11,7 @@
 local APP_ID  = "6b34e1b502d1eafbe304d231"
 local API_KEY = "JprSoFieAdbJNsT6YTy2"
 
-local MOD_VERSION = "0.4.0"   -- keep in sync with the release tag (v0.4.0)
+local MOD_VERSION = "0.5.0"   -- keep in sync with the release tag (v0.5.0)
 local MOD_TAG     = "[IntoTheRadius2_bhaptics] "
 local DEBUG       = true      -- true: log every hook registration and every effect. Set it to false for a release!
 
@@ -28,7 +28,7 @@ local QUIET_MS         = 5000   -- after a level has loaded: the game puts all i
 
 local LOW_HEALTH       = 25     -- heartbeat below this health
 local LOW_HEALTH_BEATS = 10     -- stop after this many beats, until the health was above LOW_HEALTH again
-local LOW_STAMINA      = 35     -- same for being out of breath
+local LOW_STAMINA      = 35     -- "StaminaLow" below this stamina
 local LOW_STAMINA_BEATS = 5
 local MIN_HUNGER       = 30250  -- below this the stamina is always low, so it doesn't count
 local HEARTBEAT_MS     = 1000
@@ -1088,7 +1088,7 @@ local function MoveTick()
     airborne = falling
 end
 
--- ─── Heartbeat ────────────────────────────────────────────────────────────────
+-- ─── Heartbeat and breath ──────────────────────────────────────────────────────
 
 local healthBeats, staminaBeats = 0, 0
 
@@ -1104,7 +1104,7 @@ local function HeartbeatTick()
     if health > 0 then dead = false end     -- respawned
     if dead then return end
 
-    local beat = false
+    local beat, breath = false, false
     if health >= LOW_HEALTH then
         healthBeats = 0
     elseif health > 0 and healthBeats < LOW_HEALTH_BEATS then
@@ -1115,11 +1115,12 @@ local function HeartbeatTick()
         staminaBeats = 0
     elseif staminaBeats < LOW_STAMINA_BEATS then
         staminaBeats = staminaBeats + 1
-        beat = true
+        breath = true
     end
-    if beat then
+    if beat or breath then
         Debug("Health %.0f, stamina %.0f, hunger %.0f", health, stamina, hunger)
-        Effect("HeartBeat")
+        if beat then Effect("HeartBeat") end
+        if breath then Effect("StaminaLow") end
     end
 end
 

@@ -8,7 +8,8 @@ Names are lower case in the portal. Intensity is 1.0 unless noted.
 
 | Event | Plays when |
 |---|---|
-| `heartbeat` | Mod connected; every second below 25 health (up to 10 times) or 35 stamina (up to 5 times) |
+| `heartbeat` | Mod connected; every second below 25 health (up to 10 times) |
+| `staminalow` | Out of breath: every second below 35 stamina (up to 5 times) |
 | `recoilarm_l`, `recoilarm_r`, `recoilvest_l`, `recoilvest_r` | Gun fired with one hand; intensity and duration 1.0 pistols, 1.5 shotguns and semi-automatic rifles, 2.0 other rifles |
 | `recoilarm`, `recoilvest` | Same, gun held with both hands |
 | `bullethit` | Shot by an enemy (angle), 0.4 – 1.0 by damage |
