@@ -1,0 +1,19 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "IntoTheRadius2_bhaptics", "IntoTheRadius2_bhaptics.vcxproj", "{E1C95E9A-2945-47DC-A0C6-593DCE401708}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Deploy|x64 = Deploy|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{E1C95E9A-2945-47DC-A0C6-593DCE401708}.Deploy|x64.ActiveCfg = Deploy|x64
+		{E1C95E9A-2945-47DC-A0C6-593DCE401708}.Deploy|x64.Build.0 = Deploy|x64
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal
