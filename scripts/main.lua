@@ -13,7 +13,7 @@ local API_KEY = "JprSoFieAdbJNsT6YTy2"
 
 local MOD_VERSION = "2.0.1"   -- keep in sync with the release tag (v2.0.1)
 local MOD_TAG     = "[IntoTheRadius2_bhaptics] "
-local DEBUG       = true      -- true: log every hook registration and every effect. Set it to false for a release!
+local DEBUG       = false      -- true: log every hook registration and every effect. Set it to false for a release!
 
 -- ─── Tuning ───────────────────────────────────────────────────────────────────
 
